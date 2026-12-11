@@ -668,27 +668,57 @@ export default function MessagesPage() {
       .includes(search.toLowerCase())
   );
 
-  async function registerPushSubscription() {
-    const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-    if (!publicKey || !("serviceWorker" in navigator) || !("PushManager" in window)) {
-      return false;
+  function decodeVapidPublicKey(value: string) {
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padding = "=".repeat((4 - (normalized.length % 4)) % 4);
+    const decoded = atob(normalized + padding);
+    const key = Uint8Array.from(decoded, (character) => character.charCodeAt(0));
+
+    if (key.length !== 65 || key[0] !== 4) {
+      throw new Error("The browser received an invalid VAPID public key.");
     }
 
-    const registration = await navigator.serviceWorker.register("/sw.js");
+    return key;
+  }
+
+  async function registerPushSubscription() {
+    const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+    if (!publicKey) throw new Error("The VAPID public key is not configured.");
+    if (!window.isSecureContext) throw new Error("Push notifications require HTTPS.");
+    if (!("serviceWorker" in navigator)) throw new Error("Service workers are not supported by this browser.");
+    if (!("PushManager" in window)) throw new Error("Push notifications are not supported by this browser.");
+
+    let registration: ServiceWorkerRegistration;
+    try {
+      registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+      await navigator.serviceWorker.ready;
+    } catch {
+      throw new Error("The BOUESTI CHAT service worker could not be registered.");
+    }
+
     const existing = await registration.pushManager.getSubscription();
-    const subscription = existing ?? (await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: Uint8Array.from(
-        atob(publicKey.replace(/-/g, "+").replace(/_/g, "/") + "=="),
-        (character) => character.charCodeAt(0)
-      ),
-    }));
+    let subscription: PushSubscription;
+
+    try {
+      subscription = existing ?? (await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: decodeVapidPublicKey(publicKey),
+      }));
+    } catch {
+      throw new Error("The browser could not create a push subscription.");
+    }
+
     const response = await fetch("/api/push/subscribe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(subscription.toJSON()),
     });
-    return response.ok;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.message || "The server could not save the push subscription.");
+    }
+
+    return true;
   }
 
   return (
@@ -734,8 +764,12 @@ export default function MessagesPage() {
             "Notifications are not enabled. Allow them in your browser settings."
           );
         }
-      } catch {
-        setError("Unable to enable browser notifications.");
+      } catch (error) {
+        setError(
+          error instanceof Error
+            ? error.message
+            : "Unable to enable browser notifications."
+        );
       }
     }}
     className="rounded-xl border border-indigo-200 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
