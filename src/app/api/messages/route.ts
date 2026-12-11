@@ -5,6 +5,7 @@ import { randomUUID } from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getCurrentStudent } from "@/lib/auth";
+import { sendPushToStudent } from "@/lib/push";
 
 export const runtime = "nodejs";
 
@@ -246,6 +247,14 @@ export async function POST(request: Request) {
         include: messageInclude,
       });
 
+      await sendPushToStudent(receiverId, {
+        title: `New message from ${student.fullName}`,
+        body: type === "IMAGE" ? "Sent you an image." : "Sent you a voice note.",
+        url: `/messages?friendId=${encodeURIComponent(student.id)}`,
+        messageId: message.id,
+        friendId: student.id,
+      });
+
       return NextResponse.json(
         { message: "Media sent successfully.", data: message },
         { status: 201 }
@@ -279,6 +288,14 @@ export async function POST(request: Request) {
         receiverId,
       },
       include: messageInclude,
+    });
+
+    await sendPushToStudent(receiverId, {
+      title: `New message from ${student.fullName}`,
+      body: content,
+      url: `/messages?friendId=${encodeURIComponent(student.id)}`,
+      messageId: message.id,
+      friendId: student.id,
     });
 
     return NextResponse.json(

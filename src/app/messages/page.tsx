@@ -134,7 +134,8 @@ export default function MessagesPage() {
   const recordingCancelledRef = useRef(false);
   const recordingSecondsRef = useRef(0);
   const pendingImageRef = useRef<File | null>(null);
-  const notificationCountsRef = useRef<Record<string, number>>({});
+  const notificationCursorRef = useRef<string | null>(null);
+  const notifiedMessageIdsRef = useRef<Set<string>>(new Set());
   const notificationsInitializedRef = useRef(false);
 
 
@@ -164,55 +165,20 @@ export default function MessagesPage() {
         throw new Error(data.message || "Unable to load friends.");
       }
 
-      
-const list: Student[] = data.friends ?? [];
-
-const nextCounts: Record<string, number> = {};
-
-for (const friend of list) {
-  const unreadCount = friend.unreadCount ?? 0;
-  nextCounts[friend.id] = unreadCount;
-
-  const previousCount = notificationCountsRef.current[friend.id];
-
-  if (
-    notificationsInitializedRef.current &&
-    previousCount !== undefined &&
-    unreadCount > previousCount &&
-    friend.id !== selectedFriendRef.current &&
-    document.hidden &&
-    typeof window !== "undefined" &&
-    "Notification" in window &&
-    Notification.permission === "granted"
-  ) {
-    const notification = new Notification(
-      `New message from ${friend.fullName}`,
-      {
-        body:
-          unreadCount === 1
-            ? "You have a new message on BOUESTI CHAT."
-            : `You have ${unreadCount} unread messages.`,
-        tag: `bouesti-chat-${friend.id}`,
-      }
-    );
-
-    notification.onclick = () => {
-      window.focus();
-      window.location.href = "/messages";
-      notification.close();
-    };
-  }
-}
-
-notificationCountsRef.current = nextCounts;
-notificationsInitializedRef.current = true;
-
-setFriends(list);
+      const list: Student[] = data.friends ?? [];
+      setFriends(list);
 
 
       setSelectedFriendId((current) => {
         if (current && list.some((friend) => friend.id === current)) {
           return current;
+        }
+
+        const requestedFriendId = new URLSearchParams(window.location.search).get(
+          "friendId"
+        );
+        if (requestedFriendId && list.some((friend) => friend.id === requestedFriendId)) {
+          return requestedFriendId;
         }
 
         return list[0]?.id ?? "";
@@ -223,6 +189,56 @@ setFriends(list);
       );
     } finally {
       setLoadingFriends(false);
+    }
+  }, []);
+
+  const pollNotifications = useCallback(async () => {
+    try {
+      const query = notificationCursorRef.current
+        ? `?after=${encodeURIComponent(notificationCursorRef.current)}`
+        : "";
+      const response = await fetch(`/api/messages/notifications${query}`, { cache: "no-store" });
+      if (!response.ok) return;
+      const data = await response.json();
+      const incoming = (data.messages ?? []) as Array<{
+        id: string;
+        content: string;
+        type: "TEXT" | "IMAGE" | "VOICE";
+        createdAt: string;
+        sender: { id: string; fullName: string };
+      }>;
+      const isInitialPoll = !notificationsInitializedRef.current;
+
+      for (const message of incoming) {
+        notificationCursorRef.current = message.createdAt;
+        if (isInitialPoll) {
+          notifiedMessageIdsRef.current.add(message.id);
+          continue;
+        }
+        if (notifiedMessageIdsRef.current.has(message.id)) continue;
+        notifiedMessageIdsRef.current.add(message.id);
+        if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted") continue;
+
+        const notification = new Notification(`New message from ${message.sender.fullName}`, {
+          body: message.type === "IMAGE" ? "Sent you an image." : message.type === "VOICE" ? "Sent you a voice note." : message.content,
+          tag: `bouesti-chat-message-${message.id}`,
+        });
+        notification.onclick = () => {
+          window.focus();
+          window.location.href = `/messages?friendId=${encodeURIComponent(message.sender.id)}`;
+          notification.close();
+        };
+      }
+
+      if (incoming.length === 0 && !notificationCursorRef.current) {
+        notificationCursorRef.current = new Date().toISOString();
+      }
+      notificationsInitializedRef.current = true;
+      if (notifiedMessageIdsRef.current.size > 500) {
+        notifiedMessageIdsRef.current = new Set([...notifiedMessageIdsRef.current].slice(-250));
+      }
+    } catch {
+      // Notification polling is best effort and must not affect messaging.
     }
   }, []);
 
@@ -289,6 +305,22 @@ setFriends(list);
     const timer = window.setInterval(() => void loadFriends(), 10000);
     return () => window.clearInterval(timer);
   }, [loadFriends]);
+
+  useEffect(() => {
+    void pollNotifications();
+    const timer = window.setInterval(() => void pollNotifications(), 5000);
+    const refreshOnReturn = () => {
+      if (!document.hidden) {
+        void loadFriends();
+        if (selectedFriendRef.current) void loadMessages(selectedFriendRef.current);
+      }
+    };
+    document.addEventListener("visibilitychange", refreshOnReturn);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshOnReturn);
+    };
+  }, [loadFriends, loadMessages, pollNotifications]);
 
   useEffect(() => {
     selectedFriendRef.current = selectedFriendId;
@@ -636,6 +668,29 @@ setFriends(list);
       .includes(search.toLowerCase())
   );
 
+  async function registerPushSubscription() {
+    const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+    if (!publicKey || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+      return false;
+    }
+
+    const registration = await navigator.serviceWorker.register("/sw.js");
+    const existing = await registration.pushManager.getSubscription();
+    const subscription = existing ?? (await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: Uint8Array.from(
+        atob(publicKey.replace(/-/g, "+").replace(/_/g, "/") + "=="),
+        (character) => character.charCodeAt(0)
+      ),
+    }));
+    const response = await fetch("/api/push/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(subscription.toJSON()),
+    });
+    return response.ok;
+  }
+
   return (
     <main className="min-h-screen bg-slate-100 text-slate-900">
       <header className="border-b border-slate-200 bg-white">
@@ -667,7 +722,12 @@ setFriends(list);
         const permission = await Notification.requestPermission();
 
         if (permission === "granted") {
-          setNotice("Notifications enabled successfully!");
+          const pushEnabled = await registerPushSubscription();
+          setNotice(
+            pushEnabled
+              ? "Notifications enabled, including when BOUESTI CHAT is closed."
+              : "Notifications enabled for this open browser tab."
+          );
           setError("");
         } else {
           setNotice(
