@@ -15,23 +15,30 @@ let pushTableReady: Promise<void> | null = null;
 // lazily so enabling push remains safe on databases that predate Web Push.
 export function ensurePushSubscriptionsTable() {
   if (!pushTableReady) {
-    pushTableReady = prisma.$executeRawUnsafe(`
-      CREATE TABLE IF NOT EXISTS "PushSubscription" (
-        "id" TEXT NOT NULL,
-        "endpoint" TEXT NOT NULL,
-        "p256dh" TEXT NOT NULL,
-        "auth" TEXT NOT NULL,
-        "studentId" TEXT NOT NULL,
-        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        "updatedAt" TIMESTAMP(3) NOT NULL,
-        CONSTRAINT "PushSubscription_pkey" PRIMARY KEY ("id"),
-        CONSTRAINT "PushSubscription_endpoint_key" UNIQUE ("endpoint"),
-        CONSTRAINT "PushSubscription_studentId_fkey"
-          FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE CASCADE ON UPDATE CASCADE
-      );
-      CREATE INDEX IF NOT EXISTS "PushSubscription_studentId_idx"
-        ON "PushSubscription" ("studentId");
-    `).then(() => undefined);
+    pushTableReady = (async () => {
+      // Prisma sends each raw query as a prepared statement. PostgreSQL does
+      // not allow multiple SQL commands in one prepared statement, so these
+      // must remain separate queries.
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "PushSubscription" (
+          "id" TEXT NOT NULL,
+          "endpoint" TEXT NOT NULL,
+          "p256dh" TEXT NOT NULL,
+          "auth" TEXT NOT NULL,
+          "studentId" TEXT NOT NULL,
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" TIMESTAMP(3) NOT NULL,
+          CONSTRAINT "PushSubscription_pkey" PRIMARY KEY ("id"),
+          CONSTRAINT "PushSubscription_endpoint_key" UNIQUE ("endpoint"),
+          CONSTRAINT "PushSubscription_studentId_fkey"
+            FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE CASCADE ON UPDATE CASCADE
+        );
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS "PushSubscription_studentId_idx"
+          ON "PushSubscription" ("studentId");
+      `);
+    })();
   }
   return pushTableReady;
 }
