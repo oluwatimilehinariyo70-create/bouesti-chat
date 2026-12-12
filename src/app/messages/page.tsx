@@ -43,6 +43,17 @@ type ChatMessage = {
     fullName: string;
     profileImageUrl: string | null;
   };
+  replyTo?: {
+    id: string;
+    content: string;
+    type: "TEXT" | "IMAGE" | "VOICE";
+    mediaUrl: string | null;
+    mediaMimeType: string | null;
+    sender: {
+      id: string;
+      fullName: string;
+    };
+  } | null;
   reactions?: Array<{
     id: string;
     studentId: string;
@@ -159,6 +170,16 @@ function formatDate(date: string) {
   });
 }
 
+function messagePreview(message: {
+  content: string;
+  type?: "TEXT" | "IMAGE" | "VOICE";
+}) {
+  if (message.type === "IMAGE") return "Image";
+  if (message.type === "VOICE") return "Voice message";
+  const value = message.content.trim();
+  return value.length > 100 ? `${value.slice(0, 100)}…` : value;
+}
+
 export default function MessagesPage() {
   const [friends, setFriends] = useState<Student[]>([]);
   const [selectedFriendId, setSelectedFriendId] = useState("");
@@ -176,6 +197,7 @@ export default function MessagesPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [chatActivity, setChatActivity] = useState<ChatActivity>(null);
+  const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [openReactionMessageId, setOpenReactionMessageId] = useState<string | null>(null);
   const [reactingMessageId, setReactingMessageId] = useState<string | null>(null);
 
@@ -519,6 +541,7 @@ export default function MessagesPage() {
     initialLoadRef.current = true;
     messagesRef.current = [];
     setMessages([]);
+    setReplyingTo(null);
 
     if (!selectedFriendId) {
       setChatActivity(null);
@@ -610,6 +633,7 @@ export default function MessagesPage() {
         body: JSON.stringify({
           receiverId: selectedFriendId,
           content: messageContent,
+          ...(replyingTo ? { replyToMessageId: replyingTo.id } : {}),
         }),
       });
 
@@ -620,6 +644,7 @@ export default function MessagesPage() {
       }
 
       setContent("");
+      setReplyingTo(null);
       await loadMessages(selectedFriendId);
       void loadFriends();
     } catch (err) {
@@ -702,6 +727,7 @@ export default function MessagesPage() {
       formData.append("receiverId", selectedFriendId);
       formData.append("type", type);
       formData.append("file", file);
+      if (replyingTo) formData.append("replyToMessageId", replyingTo.id);
 
       const response = await fetch("/api/messages", {
         method: "POST",
@@ -715,6 +741,7 @@ export default function MessagesPage() {
       }
 
       setNotice(type === "IMAGE" ? "Image sent successfully." : "Voice note sent.");
+      setReplyingTo(null);
       await loadMessages(selectedFriendId);
       void loadFriends();
     } catch (err) {
@@ -1278,7 +1305,7 @@ export default function MessagesPage() {
                           formatDate(message.createdAt);
 
                       return (
-                        <div key={message.id}>
+                        <div key={message.id} id={`message-${message.id}`}>
                           {showDate && (
                             <div className="my-3 text-center">
                               <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] font-semibold text-slate-500">
@@ -1288,7 +1315,7 @@ export default function MessagesPage() {
                           )}
 
                           <div
-                            className={`flex items-end gap-2 ${
+                            className={`group flex items-end gap-2 ${
                               isMine ? "justify-end" : "justify-start"
                             }`}
                           >
@@ -1307,6 +1334,25 @@ export default function MessagesPage() {
                                   : "rounded-bl-md border border-slate-100 bg-white text-slate-800"
                               }`}
                             >
+                              {message.replyTo && (
+                                <button
+                                  type="button"
+                                  onClick={() => document.getElementById(`message-${message.replyTo?.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                                  className={`mb-2 w-full rounded-lg border-l-4 px-3 py-2 text-left text-xs ${
+                                    isMine
+                                      ? "border-indigo-200 bg-indigo-500/60 text-indigo-50"
+                                      : "border-indigo-400 bg-slate-50 text-slate-600"
+                                  }`}
+                                  title="Jump to original message"
+                                >
+                                  <span className="block font-bold">
+                                    {message.replyTo.sender.fullName}
+                                  </span>
+                                  <span className="mt-0.5 block truncate">
+                                    {messagePreview(message.replyTo)}
+                                  </span>
+                                </button>
+                              )}
                               {message.type === "IMAGE" && message.mediaUrl ? (
                                 <a
                                   href={`/api/media/${message.id}`}
@@ -1358,6 +1404,15 @@ export default function MessagesPage() {
                                 )}
                               </div>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() => setReplyingTo(message)}
+                              className="rounded-full px-2 py-1 text-xs text-slate-400 opacity-70 transition hover:bg-white hover:text-indigo-600 sm:opacity-0 sm:group-hover:opacity-100"
+                              aria-label={`Reply to message from ${message.sender.fullName}`}
+                              title="Reply"
+                            >
+                              ↩
+                            </button>
                           </div>
                           <div
                             className={`relative mt-1 flex max-w-[82%] flex-wrap items-center gap-1 sm:max-w-[70%] ${
@@ -1429,6 +1484,30 @@ export default function MessagesPage() {
 
                   <div ref={bottomRef} />
                 </div>
+
+                {replyingTo && (
+                  <div className="border-t border-slate-100 bg-indigo-50 px-4 py-3 sm:px-5">
+                    <div className="flex items-center gap-3 rounded-xl border-l-4 border-indigo-500 bg-white px-3 py-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-indigo-700">
+                          Replying to {replyingTo.sender.fullName}
+                        </p>
+                        <p className="mt-0.5 truncate text-xs text-slate-600">
+                          {messagePreview(replyingTo)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setReplyingTo(null)}
+                        className="rounded-lg px-2 py-1 text-lg leading-none text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        aria-label="Cancel reply"
+                        title="Cancel reply"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {imagePreview && (
                   <div className="border-t border-slate-100 bg-indigo-50 p-4">

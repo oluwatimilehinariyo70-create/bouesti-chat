@@ -53,16 +53,20 @@ model Message {
   mediaMimeType String?
   senderId      String
   receiverId    String
+  replyToMessageId String?
   createdAt     DateTime    @default(now())
   readAt        DateTime?
 
   sender   Student @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
   receiver Student @relation("ReceivedMessages", fields: [receiverId], references: [id], onDelete: Cascade)
+  replyTo  Message? @relation("MessageReplies", fields: [replyToMessageId], references: [id], onDelete: SetNull)
+  replies  Message[] @relation("MessageReplies")
   reactions MessageReaction[]
 
   @@index([senderId, createdAt])
   @@index([receiverId, createdAt])
   @@index([receiverId, readAt])
+  @@index([replyToMessageId])
 }
 
 model MessageReaction {

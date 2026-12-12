@@ -12,6 +12,7 @@ export const runtime = "nodejs";
 const sendMessageSchema = z.object({
   receiverId: z.string().trim().min(1),
   content: z.string().trim().min(1).max(2000),
+  replyToMessageId: z.string().trim().min(1).max(100).optional(),
 });
 
 const conversationSchema = z.object({
@@ -31,6 +32,21 @@ const messageInclude = {
       id: true,
       fullName: true,
       profileImageUrl: true,
+    },
+  },
+  replyTo: {
+    select: {
+      id: true,
+      content: true,
+      type: true,
+      mediaUrl: true,
+      mediaMimeType: true,
+      sender: {
+        select: {
+          id: true,
+          fullName: true,
+        },
+      },
     },
   },
   reactions: {
@@ -56,6 +72,27 @@ async function areFriends(studentId: string, friendId: string) {
   });
 
   return Boolean(friendship);
+}
+
+async function isMessageInConversation(
+  messageId: string | undefined,
+  studentId: string,
+  friendId: string
+) {
+  if (!messageId) return true;
+
+  const message = await prisma.message.findFirst({
+    where: {
+      id: messageId,
+      OR: [
+        { senderId: studentId, receiverId: friendId },
+        { senderId: friendId, receiverId: studentId },
+      ],
+    },
+    select: { id: true },
+  });
+
+  return Boolean(message);
 }
 
 function errorResponse(message: string, status: number) {
@@ -149,6 +186,11 @@ export async function POST(request: Request) {
       const receiverId = formData.get("receiverId");
       const type = formData.get("type");
       const file = formData.get("file");
+      const replyToMessageIdValue = formData.get("replyToMessageId");
+      const replyToMessageId =
+        typeof replyToMessageIdValue === "string" && replyToMessageIdValue.trim()
+          ? replyToMessageIdValue.trim()
+          : undefined;
 
       if (
         typeof receiverId !== "string" ||
@@ -168,6 +210,10 @@ export async function POST(request: Request) {
 
       if (!(await areFriends(student.id, receiverId))) {
         return errorResponse("You can only message accepted friends.", 403);
+      }
+
+      if (!(await isMessageInConversation(replyToMessageId, student.id, receiverId))) {
+        return errorResponse("You can only reply to messages in this conversation.", 403);
       }
 
       const allowedImageTypes = [
@@ -258,6 +304,7 @@ export async function POST(request: Request) {
           receiverId,
           content: type === "IMAGE" ? "Shared an image" : "Sent a voice note",
           type,
+          replyToMessageId,
           // Save the private Blob pathname, not its direct URL.
           mediaUrl: blob.pathname,
           mediaMimeType: file.type,
@@ -289,7 +336,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const { receiverId, content } = result.data;
+    const { receiverId, content, replyToMessageId } = result.data;
 
     if (receiverId === student.id) {
       return errorResponse("You cannot send a message to yourself.", 400);
@@ -299,11 +346,16 @@ export async function POST(request: Request) {
       return errorResponse("You can only message accepted friends.", 403);
     }
 
+    if (!(await isMessageInConversation(replyToMessageId, student.id, receiverId))) {
+      return errorResponse("You can only reply to messages in this conversation.", 403);
+    }
+
     const message = await prisma.message.create({
       data: {
         content,
         senderId: student.id,
         receiverId,
+        replyToMessageId,
       },
       include: messageInclude,
     });
