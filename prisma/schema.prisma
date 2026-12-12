@@ -38,6 +38,8 @@ model Student {
   campusPollVotes CampusPollVote[]
 
   pushSubscriptions PushSubscription[]
+  sentChatActivities ChatActivity[] @relation("ActivityActor")
+  receivedChatActivities ChatActivity[] @relation("ActivityRecipient")
 
   @@index([lastActiveAt])
 }
@@ -73,6 +75,20 @@ model PushSubscription {
   student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@index([studentId])
+}
+
+model ChatActivity {
+  id          String           @id @default(cuid())
+  actorId     String
+  recipientId String
+  type        ChatActivityType
+  updatedAt   DateTime         @updatedAt
+
+  actor     Student @relation("ActivityActor", fields: [actorId], references: [id], onDelete: Cascade)
+  recipient Student @relation("ActivityRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@unique([actorId, recipientId])
+  @@index([recipientId, updatedAt])
 }
 
 model FriendRequest {
@@ -179,6 +195,12 @@ enum MessageType {
   TEXT
   IMAGE
   VOICE
+}
+
+enum ChatActivityType {
+  TYPING
+  RECORDING
+  IMAGE
 }
 
 enum FriendRequestStatus {

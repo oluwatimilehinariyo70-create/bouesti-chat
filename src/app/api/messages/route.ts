@@ -106,8 +106,18 @@ export async function GET(request: Request) {
       include: messageInclude,
     });
 
+    const activity = await prisma.chatActivity.findFirst({
+      where: {
+        actorId: friendId,
+        recipientId: student.id,
+        updatedAt: { gte: new Date(Date.now() - 5_000) },
+      },
+      select: { type: true, updatedAt: true },
+    });
+
     return NextResponse.json({
       messages: messages.reverse(),
+      activity,
     });
   } catch (error) {
     console.error("Load messages error:", error);

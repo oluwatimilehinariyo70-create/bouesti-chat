@@ -45,6 +45,11 @@ type ChatMessage = {
   };
 };
 
+type ChatActivity = {
+  type: "TYPING" | "RECORDING" | "IMAGE";
+  updatedAt: string;
+} | null;
+
 function Avatar({
   name,
   imageUrl,
@@ -163,6 +168,7 @@ export default function MessagesPage() {
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [chatActivity, setChatActivity] = useState<ChatActivity>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
@@ -181,6 +187,10 @@ export default function MessagesPage() {
   const notifiedMessageIdsRef = useRef<Set<string>>(new Set());
   const notificationsInitializedRef = useRef(false);
   const heartbeatInFlightRef = useRef(false);
+  const activityTargetRef = useRef("");
+  const activityTypeRef = useRef<Exclude<ChatActivity, null>["type"] | null>(null);
+  const activityRefreshTimerRef = useRef<number | null>(null);
+  const typingStopTimerRef = useRef<number | null>(null);
 
 
   const selectedFriend =
@@ -213,6 +223,91 @@ export default function MessagesPage() {
       heartbeatInFlightRef.current = false;
     }
   }, []);
+
+  const publishActivity = useCallback(
+    async (friendId: string, type: Exclude<ChatActivity, null>["type"]) => {
+      try {
+        await fetch("/api/activity", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ friendId, type }),
+        });
+      } catch {
+        // Activity is best effort and must not interrupt messaging.
+      }
+    },
+    []
+  );
+
+  const stopActivity = useCallback((friendId = activityTargetRef.current) => {
+    if (!friendId) return;
+
+    if (activityRefreshTimerRef.current !== null) {
+      window.clearInterval(activityRefreshTimerRef.current);
+      activityRefreshTimerRef.current = null;
+    }
+    if (typingStopTimerRef.current !== null) {
+      window.clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+
+    if (activityTargetRef.current === friendId) {
+      activityTargetRef.current = "";
+      activityTypeRef.current = null;
+    }
+
+    void fetch("/api/activity", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ friendId }),
+    }).catch(() => undefined);
+  }, []);
+
+  const startActivity = useCallback(
+    (friendId: string, type: Exclude<ChatActivity, null>["type"]) => {
+      if (!friendId) return;
+      if (type === "TYPING" && activityTypeRef.current === "RECORDING") return;
+
+      if (activityTargetRef.current !== friendId) {
+        stopActivity();
+        activityTargetRef.current = friendId;
+        activityTypeRef.current = type;
+        void publishActivity(friendId, type);
+      } else if (activityTypeRef.current !== type) {
+        activityTypeRef.current = type;
+        void publishActivity(friendId, type);
+      }
+
+      if (activityRefreshTimerRef.current === null) {
+        activityRefreshTimerRef.current = window.setInterval(() => {
+          const target = activityTargetRef.current;
+          const currentType = activityTypeRef.current;
+          if (target && currentType) void publishActivity(target, currentType);
+        }, 2500);
+      }
+    },
+    [publishActivity, stopActivity]
+  );
+
+  const handleContentChange = useCallback(
+    (value: string) => {
+      setContent(value);
+      if (!value.trim() || !selectedFriendRef.current) {
+        stopActivity(selectedFriendRef.current);
+        return;
+      }
+
+      startActivity(selectedFriendRef.current, "TYPING");
+      if (typingStopTimerRef.current !== null) {
+        window.clearTimeout(typingStopTimerRef.current);
+      }
+      typingStopTimerRef.current = window.setTimeout(
+        () => stopActivity(selectedFriendRef.current),
+        4500
+      );
+    },
+    [startActivity, stopActivity]
+  );
 
   const loadFriends = useCallback(async () => {
     try {
@@ -306,6 +401,7 @@ export default function MessagesPage() {
     async (friendId: string, showLoader = false) => {
       if (!friendId) {
         setMessages([]);
+        setChatActivity(null);
         messagesRef.current = [];
         return;
       }
@@ -327,6 +423,7 @@ export default function MessagesPage() {
         if (selectedFriendRef.current !== friendId) return;
 
         const nextMessages: ChatMessage[] = data.messages ?? [];
+        setChatActivity((data.activity ?? null) as ChatActivity);
         const previousLastId = messagesRef.current.at(-1)?.id;
         const nextLastId = nextMessages.at(-1)?.id;
 
@@ -373,6 +470,8 @@ export default function MessagesPage() {
       if (!document.hidden) {
         void sendHeartbeat();
         void loadFriends();
+      } else {
+        stopActivity();
       }
     };
 
@@ -383,7 +482,7 @@ export default function MessagesPage() {
       document.removeEventListener("visibilitychange", refreshPresence);
       window.removeEventListener("focus", refreshPresence);
     };
-  }, [loadFriends, sendHeartbeat]);
+  }, [loadFriends, sendHeartbeat, stopActivity]);
 
   useEffect(() => {
     void pollNotifications();
@@ -402,12 +501,20 @@ export default function MessagesPage() {
   }, [loadFriends, loadMessages, pollNotifications]);
 
   useEffect(() => {
+    const previousActivityTarget = activityTargetRef.current;
+    if (previousActivityTarget && previousActivityTarget !== selectedFriendId) {
+      stopActivity(previousActivityTarget);
+    }
+
     selectedFriendRef.current = selectedFriendId;
     initialLoadRef.current = true;
     messagesRef.current = [];
     setMessages([]);
 
-    if (!selectedFriendId) return;
+    if (!selectedFriendId) {
+      setChatActivity(null);
+      return;
+    }
 
     void loadMessages(selectedFriendId, true);
 
@@ -416,8 +523,13 @@ export default function MessagesPage() {
       3000
     );
 
-    return () => window.clearInterval(timer);
-  }, [selectedFriendId, loadMessages]);
+    return () => {
+      window.clearInterval(timer);
+      if (activityTargetRef.current === selectedFriendId) {
+        stopActivity(selectedFriendId);
+      }
+    };
+  }, [selectedFriendId, loadMessages, stopActivity]);
 
   useEffect(() => {
     let active = true;
@@ -477,6 +589,7 @@ export default function MessagesPage() {
 
     if (!messageContent || !selectedFriendId || sending) return;
 
+    stopActivity(selectedFriendId);
     setSending(true);
     setError("");
     setNotice("");
@@ -516,6 +629,8 @@ export default function MessagesPage() {
     setError("");
     setNotice("");
 
+    if (type === "IMAGE") startActivity(selectedFriendId, "IMAGE");
+
     try {
       const formData = new FormData();
       formData.append("receiverId", selectedFriendId);
@@ -543,6 +658,7 @@ export default function MessagesPage() {
           : "Unable to upload your media."
       );
     } finally {
+      if (type === "IMAGE") stopActivity(selectedFriendId);
       setUploadingMedia(false);
     }
   }
@@ -644,6 +760,7 @@ export default function MessagesPage() {
 
       recorder.onerror = () => {
         setError("Something went wrong while recording. Please try again.");
+        stopActivity(selectedFriendId);
         stopRecordingTimer();
         releaseMicrophone();
         setRecording(false);
@@ -654,6 +771,7 @@ export default function MessagesPage() {
         const started = recordingStartedRef.current;
         const seconds = recordingSecondsRef.current;
 
+        stopActivity(selectedFriendId);
         stopRecordingTimer();
         releaseMicrophone();
         setRecording(false);
@@ -693,6 +811,7 @@ export default function MessagesPage() {
       recorder.start();
       recordingStartedRef.current = true;
       setRecording(true);
+      startActivity(selectedFriendId, "RECORDING");
 
       recordingTimerRef.current = window.setInterval(() => {
         recordingSecondsRef.current += 1;
@@ -706,6 +825,7 @@ export default function MessagesPage() {
         }
       }, 1000);
     } catch (err) {
+      stopActivity(selectedFriendId);
       releaseMicrophone();
       setRecording(false);
 
@@ -733,6 +853,7 @@ export default function MessagesPage() {
     if (recorder && recorder.state !== "inactive") {
       recorder.stop();
     } else {
+      stopActivity(selectedFriendId);
       releaseMicrophone();
       setRecording(false);
     }
@@ -1025,6 +1146,27 @@ export default function MessagesPage() {
                         selectedFriend.isOnline
                       )}
                     </p>
+                    {chatActivity && (
+                      <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-indigo-600" aria-live="polite">
+                        <span aria-hidden="true">
+                          {chatActivity.type === "RECORDING"
+                            ? "🎤"
+                            : chatActivity.type === "IMAGE"
+                              ? "🖼️"
+                              : "✍️"}
+                        </span>
+                        <span>
+                          {chatActivity.type === "RECORDING"
+                            ? `${selectedFriend.fullName.split(" ")[0]} is recording a voice message`
+                            : chatActivity.type === "IMAGE"
+                              ? `${selectedFriend.fullName.split(" ")[0]} is sending an image`
+                              : `${selectedFriend.fullName.split(" ")[0]} is typing`}
+                          <span className="inline-flex w-4 overflow-hidden align-bottom">
+                            <span className="animate-pulse">...</span>
+                          </span>
+                        </span>
+                      </p>
+                    )}
                   </div>
 
                   <span className="hidden rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 sm:inline-block">
@@ -1255,7 +1397,7 @@ export default function MessagesPage() {
 
                     <textarea
                       value={content}
-                      onChange={(event) => setContent(event.target.value)}
+                      onChange={(event) => handleContentChange(event.target.value)}
                       onKeyDown={(event) => {
                         if (
                           event.key === "Enter" &&
