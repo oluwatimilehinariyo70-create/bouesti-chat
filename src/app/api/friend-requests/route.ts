@@ -22,6 +22,11 @@ const studentFields = {
   profileImageUrl: true,
 } as const;
 
+const acceptedFriendFields = {
+  ...studentFields,
+  lastActiveAt: true,
+} as const;
+
 export async function GET() {
   try {
     const student = await getCurrentStudent();
@@ -65,8 +70,8 @@ export async function GET() {
           ],
         },
         include: {
-          sender: { select: studentFields },
-          receiver: { select: studentFields },
+          sender: { select: acceptedFriendFields },
+          receiver: { select: acceptedFriendFields },
         },
         orderBy: { updatedAt: "desc" },
       }),
@@ -95,8 +100,10 @@ export async function GET() {
       ])
     );
 
+    const onlineSince = new Date(Date.now() - 60_000);
     const friendsWithUnreadCounts = friends.map((friend) => ({
       ...friend,
+      isOnline: Boolean(friend.lastActiveAt && friend.lastActiveAt >= onlineSince),
       unreadCount: unreadCountByFriend.get(friend.id) ?? 0,
     }));
 

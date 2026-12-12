@@ -20,6 +20,7 @@ model Student {
   passwordHash    String
   profileImageUrl String?
   isVerified      Boolean  @default(false)
+  lastActiveAt    DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -37,6 +38,8 @@ model Student {
   campusPollVotes CampusPollVote[]
 
   pushSubscriptions PushSubscription[]
+
+  @@index([lastActiveAt])
 }
 
 model Message {

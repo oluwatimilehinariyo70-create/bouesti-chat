@@ -19,6 +19,8 @@ type Student = {
   matricNumber: string;
   profileImageUrl: string | null;
   unreadCount: number;
+  lastActiveAt: string | null;
+  isOnline: boolean;
 };
 
 type ChatMessage = {
@@ -47,10 +49,12 @@ function Avatar({
   name,
   imageUrl,
   size = "normal",
+  online,
 }: {
   name: string;
   imageUrl?: string | null;
   size?: "small" | "normal" | "large";
+  online?: boolean;
 }) {
   const dimensions = {
     small: "h-9 w-9 text-xs",
@@ -59,26 +63,65 @@ function Avatar({
   };
 
   return (
-    <div
-      className={`${dimensions[size]} flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 font-bold text-white`}
-    >
-      {imageUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={imageUrl}
-          alt={name}
-          className="h-full w-full object-cover"
+    <div className="relative shrink-0">
+      <div
+        className={`${dimensions[size]} flex items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 font-bold text-white`}
+      >
+        {imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={imageUrl}
+            alt={name}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          name
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((part) => part[0]?.toUpperCase() ?? "")
+            .join("") || "S"
+        )}
+      </div>
+      {online !== undefined && (
+        <span
+          className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white ${
+            online ? "bg-emerald-500" : "bg-slate-300"
+          }`}
+          title={online ? "Online" : "Offline"}
+          aria-label={online ? "Online" : "Offline"}
         />
-      ) : (
-        name
-          .trim()
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((part) => part[0]?.toUpperCase() ?? "")
-          .join("") || "S"
       )}
     </div>
   );
+}
+
+function formatLastSeen(lastActiveAt: string | null, isOnline: boolean) {
+  if (isOnline) return "Online";
+  if (!lastActiveAt) return "Last seen unavailable";
+
+  const value = new Date(lastActiveAt);
+  if (Number.isNaN(value.getTime())) return "Last seen unavailable";
+
+  const elapsedSeconds = Math.max(0, Math.floor((Date.now() - value.getTime()) / 1000));
+  if (elapsedSeconds < 60) return "Last seen just now";
+
+  const minutes = Math.floor(elapsedSeconds / 60);
+  if (minutes < 60) return `Last seen ${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const time = value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+  if (value.toDateString() === yesterday.toDateString()) return `Last seen yesterday at ${time}`;
+  if (value.toDateString() === today.toDateString()) return `Last seen today at ${time}`;
+
+  return `Last seen ${value.toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+    year: value.getFullYear() === today.getFullYear() ? undefined : "numeric",
+  })} at ${time}`;
 }
 
 function formatTime(date: string) {
@@ -137,6 +180,7 @@ export default function MessagesPage() {
   const notificationCursorRef = useRef<string | null>(null);
   const notifiedMessageIdsRef = useRef<Set<string>>(new Set());
   const notificationsInitializedRef = useRef(false);
+  const heartbeatInFlightRef = useRef(false);
 
 
   const selectedFriend =
@@ -152,6 +196,22 @@ export default function MessagesPage() {
   const releaseMicrophone = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+  }, []);
+
+  const sendHeartbeat = useCallback(async () => {
+    if (document.hidden || heartbeatInFlightRef.current) return;
+
+    heartbeatInFlightRef.current = true;
+    try {
+      await fetch("/api/presence/heartbeat", {
+        method: "POST",
+        cache: "no-store",
+      });
+    } catch {
+      // Presence is best effort and must not interrupt messaging.
+    } finally {
+      heartbeatInFlightRef.current = false;
+    }
   }, []);
 
   const loadFriends = useCallback(async () => {
@@ -305,6 +365,25 @@ export default function MessagesPage() {
     const timer = window.setInterval(() => void loadFriends(), 10000);
     return () => window.clearInterval(timer);
   }, [loadFriends]);
+
+  useEffect(() => {
+    void sendHeartbeat();
+    const timer = window.setInterval(() => void sendHeartbeat(), 25000);
+    const refreshPresence = () => {
+      if (!document.hidden) {
+        void sendHeartbeat();
+        void loadFriends();
+      }
+    };
+
+    document.addEventListener("visibilitychange", refreshPresence);
+    window.addEventListener("focus", refreshPresence);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshPresence);
+      window.removeEventListener("focus", refreshPresence);
+    };
+  }, [loadFriends, sendHeartbeat]);
 
   useEffect(() => {
     void pollNotifications();
@@ -871,6 +950,7 @@ export default function MessagesPage() {
                       <Avatar
                         name={friend.fullName}
                         imageUrl={friend.profileImageUrl}
+                        online={friend.isOnline}
                       />
                       {friend.unreadCount > 0 && (
                         <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-500 px-1 text-[10px] font-bold text-white ring-2 ring-white">
@@ -885,6 +965,13 @@ export default function MessagesPage() {
                       </p>
                       <p className="mt-1 truncate text-xs text-slate-500">
                         {friend.department} · {friend.level}
+                      </p>
+                      <p
+                        className={`mt-1 truncate text-[11px] font-medium ${
+                          friend.isOnline ? "text-emerald-600" : "text-slate-400"
+                        }`}
+                      >
+                        {formatLastSeen(friend.lastActiveAt, friend.isOnline)}
                       </p>
                     </div>
 
@@ -918,6 +1005,7 @@ export default function MessagesPage() {
                     name={selectedFriend.fullName}
                     imageUrl={selectedFriend.profileImageUrl}
                     size="large"
+                    online={selectedFriend.isOnline}
                   />
 
                   <div className="min-w-0 flex-1">
@@ -926,6 +1014,16 @@ export default function MessagesPage() {
                     </h3>
                     <p className="mt-1 truncate text-xs text-slate-500">
                       {selectedFriend.department} · {selectedFriend.level}
+                    </p>
+                    <p
+                      className={`mt-1 truncate text-xs font-medium ${
+                        selectedFriend.isOnline ? "text-emerald-600" : "text-slate-400"
+                      }`}
+                    >
+                      {formatLastSeen(
+                        selectedFriend.lastActiveAt,
+                        selectedFriend.isOnline
+                      )}
                     </p>
                   </div>
 
@@ -949,6 +1047,7 @@ export default function MessagesPage() {
                         name={selectedFriend.fullName}
                         imageUrl={selectedFriend.profileImageUrl}
                         size="large"
+                        online={selectedFriend.isOnline}
                       />
                       <h4 className="mt-4 text-lg font-bold">
                         Say hello to {selectedFriend.fullName.split(" ")[0]}!
