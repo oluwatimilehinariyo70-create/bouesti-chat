@@ -14,6 +14,9 @@ const reactionSchema = z.object({
     .max(16)
     .refine((value) => !/[\u0000-\u001f\u007f\s]/u.test(value), {
       message: "Emoji must be a single reaction without spaces.",
+    })
+    .refine((value) => /\p{Extended_Pictographic}/u.test(value), {
+      message: "Choose an emoji reaction.",
     }),
 });
 
