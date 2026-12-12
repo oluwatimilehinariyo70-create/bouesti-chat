@@ -257,9 +257,14 @@ export default function CampusWahalaPage() {
             <h1 className="text-xl font-black tracking-tight">🔥 Campus Wahala</h1>
             <p className="text-xs text-violet-200">Your campus. Your people. Your gist.</p>
           </div>
-          <Link href="/profile" className="text-sm font-semibold text-violet-200 hover:text-white">
-            Profile
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link href="/feed" className="text-sm font-semibold text-violet-200 hover:text-white">
+              Feed
+            </Link>
+            <Link href="/profile" className="text-sm font-semibold text-violet-200 hover:text-white">
+              Profile
+            </Link>
+          </div>
         </div>
       </header>
 

@@ -6,6 +6,11 @@ import { usePathname } from "next/navigation";
 
 const navigationLinks = [
   {
+    label: "Feed",
+    href: "/feed",
+    icon: "🏠",
+  },
+  {
     label: "Students",
     href: "/students",
     icon: "👥",

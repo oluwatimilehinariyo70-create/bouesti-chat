@@ -35,6 +35,7 @@ model Student {
 
   campusPosts     CampusPost[]
   campusComments CampusComment[]
+  campusPostLikes CampusPostLike[]
   campusReactions CampusReaction[]
   campusPollVotes CampusPollVote[]
 
@@ -146,16 +147,32 @@ model CampusPost {
   content   String
   type      CampusPostType @default(POST)
   authorId  String
+  imageUrl  String?
   createdAt DateTime       @default(now())
   updatedAt DateTime      @updatedAt
 
   author    Student          @relation(fields: [authorId], references: [id], onDelete: Cascade)
   comments  CampusComment[]
+  likes     CampusPostLike[]
   reactions CampusReaction[]
   pollOptions CampusPollOption[]
 
   @@index([createdAt])
   @@index([authorId, createdAt])
+}
+
+model CampusPostLike {
+  id        String   @id @default(cuid())
+  postId    String
+  studentId String
+  createdAt DateTime @default(now())
+
+  post    CampusPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  student Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, studentId])
+  @@index([postId, createdAt])
+  @@index([studentId])
 }
 
 model CampusComment {
