@@ -33,6 +33,14 @@ const messageInclude = {
       profileImageUrl: true,
     },
   },
+  reactions: {
+    select: {
+      id: true,
+      studentId: true,
+      emoji: true,
+    },
+    orderBy: { createdAt: "asc" },
+  },
 } as const;
 
 async function areFriends(studentId: string, friendId: string) {

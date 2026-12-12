@@ -26,6 +26,7 @@ model Student {
 
   sentMessages     Message[]       @relation("SentMessages")
   receivedMessages Message[]       @relation("ReceivedMessages")
+  messageReactions MessageReaction[]
 
   sentFriendRequests     FriendRequest[] @relation("SentFriendRequests")
   receivedFriendRequests FriendRequest[] @relation("ReceivedFriendRequests")
@@ -57,10 +58,26 @@ model Message {
 
   sender   Student @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
   receiver Student @relation("ReceivedMessages", fields: [receiverId], references: [id], onDelete: Cascade)
+  reactions MessageReaction[]
 
   @@index([senderId, createdAt])
   @@index([receiverId, createdAt])
   @@index([receiverId, readAt])
+}
+
+model MessageReaction {
+  id        String   @id @default(cuid())
+  messageId String
+  studentId String
+  emoji     String
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, studentId])
+  @@index([messageId])
+  @@index([studentId])
 }
 
 model PushSubscription {

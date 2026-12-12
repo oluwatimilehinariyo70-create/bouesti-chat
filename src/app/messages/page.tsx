@@ -43,12 +43,19 @@ type ChatMessage = {
     fullName: string;
     profileImageUrl: string | null;
   };
+  reactions?: Array<{
+    id: string;
+    studentId: string;
+    emoji: string;
+  }>;
 };
 
 type ChatActivity = {
   type: "TYPING" | "RECORDING" | "IMAGE";
   updatedAt: string;
 } | null;
+
+const quickReactions = ["❤️", "😂", "😮", "😢", "👍", "🔥", "🙏"];
 
 function Avatar({
   name,
@@ -169,6 +176,8 @@ export default function MessagesPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [chatActivity, setChatActivity] = useState<ChatActivity>(null);
+  const [openReactionMessageId, setOpenReactionMessageId] = useState<string | null>(null);
+  const [reactingMessageId, setReactingMessageId] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
@@ -619,6 +628,63 @@ export default function MessagesPage() {
       );
     } finally {
       setSending(false);
+    }
+  }
+
+  async function toggleReaction(messageId: string, emoji: string) {
+    if (!currentStudentId || reactingMessageId) return;
+
+    const previousMessages = messagesRef.current;
+    const target = previousMessages.find((message) => message.id === messageId);
+    if (!target) return;
+
+    const previousReactions = target.reactions ?? [];
+    const ownReaction = previousReactions.find(
+      (reaction) => reaction.studentId === currentStudentId
+    );
+    const nextReactions = ownReaction?.emoji === emoji
+      ? previousReactions.filter((reaction) => reaction.studentId !== currentStudentId)
+      : [
+          ...previousReactions.filter(
+            (reaction) => reaction.studentId !== currentStudentId
+          ),
+          {
+            id: `optimistic-${messageId}-${currentStudentId}`,
+            studentId: currentStudentId,
+            emoji,
+          },
+        ];
+    const optimisticMessages = previousMessages.map((message) =>
+      message.id === messageId ? { ...message, reactions: nextReactions } : message
+    );
+
+    messagesRef.current = optimisticMessages;
+    setMessages(optimisticMessages);
+    setOpenReactionMessageId(null);
+    setReactingMessageId(messageId);
+    setError("");
+
+    try {
+      const response = await fetch("/api/reactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId, emoji }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to update reaction.");
+
+      const reactions = data.reactions ?? [];
+      const confirmedMessages = messagesRef.current.map((message) =>
+        message.id === messageId ? { ...message, reactions } : message
+      );
+      messagesRef.current = confirmedMessages;
+      setMessages(confirmedMessages);
+    } catch (err) {
+      messagesRef.current = previousMessages;
+      setMessages(previousMessages);
+      setError(err instanceof Error ? err.message : "Unable to update reaction.");
+    } finally {
+      setReactingMessageId(null);
     }
   }
 
@@ -1292,6 +1358,69 @@ export default function MessagesPage() {
                                 )}
                               </div>
                             </div>
+                          </div>
+                          <div
+                            className={`relative mt-1 flex max-w-[82%] flex-wrap items-center gap-1 sm:max-w-[70%] ${
+                              isMine ? "ml-auto justify-end" : "ml-10 justify-start"
+                            }`}
+                          >
+                            {(message.reactions ?? []).length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {Array.from(
+                                  new Set((message.reactions ?? []).map((reaction) => reaction.emoji))
+                                ).map((reactionEmoji) => {
+                                  const reactions = (message.reactions ?? []).filter(
+                                    (reaction) => reaction.emoji === reactionEmoji
+                                  );
+                                  const selected = reactions.some(
+                                    (reaction) => reaction.studentId === currentStudentId
+                                  );
+                                  return (
+                                    <button
+                                      key={reactionEmoji}
+                                      type="button"
+                                      onClick={() => void toggleReaction(message.id, reactionEmoji)}
+                                      disabled={reactingMessageId === message.id}
+                                      className={`rounded-full border px-2 py-0.5 text-xs shadow-sm transition ${
+                                        selected
+                                          ? "border-indigo-300 bg-indigo-50 ring-1 ring-indigo-200"
+                                          : "border-slate-200 bg-white hover:border-indigo-200"
+                                      } disabled:opacity-60`}
+                                      aria-label={`${reactionEmoji} reaction, ${reactions.length} selected`}
+                                    >
+                                      {reactionEmoji} {reactions.length}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setOpenReactionMessageId((current) =>
+                                current === message.id ? null : message.id
+                              )}
+                              disabled={reactingMessageId === message.id}
+                              className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-500 shadow-sm hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-60"
+                              aria-label="React to message"
+                              title="React to message"
+                            >
+                              ☺+
+                            </button>
+                            {openReactionMessageId === message.id && (
+                              <div className="absolute bottom-full z-10 mb-2 flex gap-1 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg">
+                                {quickReactions.map((reactionEmoji) => (
+                                  <button
+                                    key={reactionEmoji}
+                                    type="button"
+                                    onClick={() => void toggleReaction(message.id, reactionEmoji)}
+                                    className="rounded-xl p-1.5 text-lg transition hover:bg-indigo-50"
+                                    aria-label={`React with ${reactionEmoji}`}
+                                  >
+                                    {reactionEmoji}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         </div>
                       );
