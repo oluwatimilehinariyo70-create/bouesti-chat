@@ -40,6 +40,22 @@ export async function GET() {
     const student = await getCurrentStudent();
     if (!student) return NextResponse.json({ message: "Please log in first." }, { status: 401 });
 
+    // Opportunistically clean up expired stories and their private media.
+    const expired = await prisma.story.findMany({
+      where: { expiresAt: { lte: new Date() } },
+      orderBy: { expiresAt: "asc" },
+      take: 50,
+      select: { id: true, mediaPath: true },
+    });
+    for (const item of expired) {
+      try {
+        await del(item.mediaPath);
+        await prisma.story.deleteMany({ where: { id: item.id, expiresAt: { lte: new Date() } } });
+      } catch (cleanupError) {
+        console.error("Expired story cleanup deferred:", cleanupError);
+      }
+    }
+
     const friendIds = await acceptedFriendIds(student.id);
     const stories = await prisma.story.findMany({
       where: { expiresAt: { gt: new Date() }, authorId: { in: [student.id, ...friendIds] } },
