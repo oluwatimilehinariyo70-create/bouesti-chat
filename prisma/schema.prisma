@@ -38,6 +38,9 @@ model Student {
   campusPostLikes CampusPostLike[]
   campusReactions CampusReaction[]
   campusPollVotes CampusPollVote[]
+  stories Story[]
+  storyViews StoryView[]
+  storyReactions StoryReaction[]
 
   pushSubscriptions PushSubscription[]
   sentChatActivities ChatActivity[] @relation("ActivityActor")
@@ -258,4 +261,50 @@ enum CampusReactionType {
 enum CampusPostType {
   POST
   POLL
+}
+
+
+model Story {
+  id        String   @id @default(cuid())
+  authorId  String
+  mediaPath String
+  caption   String?  @db.VarChar(140)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  author    Student         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  views     StoryView[]
+  reactions StoryReaction[]
+
+  @@index([authorId, expiresAt])
+  @@index([expiresAt, createdAt])
+}
+
+model StoryView {
+  id        String   @id @default(cuid())
+  storyId   String
+  viewerId  String
+  createdAt DateTime @default(now())
+
+  story  Story   @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  viewer Student @relation(fields: [viewerId], references: [id], onDelete: Cascade)
+
+  @@unique([storyId, viewerId])
+  @@index([storyId, createdAt])
+  @@index([viewerId, createdAt])
+}
+
+model StoryReaction {
+  id        String   @id @default(cuid())
+  storyId   String
+  studentId String
+  emoji     String
+  createdAt DateTime @default(now())
+
+  story   Story   @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([storyId, studentId])
+  @@index([storyId, createdAt])
+  @@index([studentId])
 }
